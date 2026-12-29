@@ -1,0 +1,24 @@
+# Dependencies and build output
+/node_modules/
+/.next/
+/out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Keys and passwords. Only the empty template belongs in the repository.
+.env*
+!.env.example
+*.pem
+*.key
+
+# Local tools and logs
+.vscode/
+.idea/
+*.log
+
+# Tenants' identity documents; only the demo samples belong in the repository.
+/storage/uploads/kyc/*
+!/storage/uploads/kyc/sample/
+
+# Passwords of the demo accounts.
+/demo-logins.txt
