@@ -53,6 +53,7 @@ export function StatusBadge({ status }: { status: string }) {
     approved: { label: "Approved", variant: "success" },
     checked_in: { label: "Checked In", variant: "info" },
     checked_out: { label: "Checked Out", variant: "default" },
+    cancelled: { label: "Cancelled", variant: "default" },
     // Bed status
     available: { label: "Available", variant: "success" },
     occupied: { label: "Occupied", variant: "info" },

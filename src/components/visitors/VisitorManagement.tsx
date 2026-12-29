@@ -78,6 +78,7 @@ export function VisitorManagement() {
           { key: "checked_in", label: "Checked In" },
           { key: "checked_out", label: "Checked Out" },
           { key: "rejected", label: "Rejected" },
+          { key: "cancelled", label: "Cancelled" },
         ].map(tab => (
           <button key={tab.key} onClick={() => setFilter(tab.key)}
             className={cn("px-4 py-2 rounded-lg text-sm font-medium transition-colors",

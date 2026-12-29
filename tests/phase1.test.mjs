@@ -751,3 +751,82 @@ test("net revenue takes all expenses from all revenue", async () => {
   const { summary } = await ok("GET", "/api/analytics", landlord.token);
   assert.deepEqual([summary.totalRevenue, summary.thisMonthExpenses, summary.totalExpenses, summary.netRevenue], [9000, 1000, 3500, 5500]);
 });
+
+test("a gate pass allows one entry and one exit, on the approved date", async () => {
+  const [tenant, other] = [await placedTenant(""), await placedTenant("")];
+  const now = new Date();
+  const date = days => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const visit = (days = 0) => ok("POST", "/api/visitors", tenant.token, { visitorName: "Meera", visitorPhone: "9000000001", purpose: "Friend", expectedDate: date(days), expectedTime: "16:00" });
+  const set = (id, status, as = staff) => call("PUT", `/api/visitors/${id}`, as.token, { status });
+  const passOf = (id, as = tenant) => call("GET", `/api/visitors/${id}/pass`, as.token);
+  const check = async (code, as = staff) => (await call("POST", "/api/gate-pass/check", as.token, { code })).data;
+  const open = token => call("POST", "/api/gate-pass", null, { token });
+  const approved = async days => { const v = await visit(days); assert.equal((await set(v.id, "approved")).status, 200); return { id: v.id, ...(await passOf(v.id)).data }; };
+
+  // No approval, no pass; and only the tenant can hand it out
+  const visitor = await visit();
+  assert.equal((await passOf(visitor.id)).status, 409);
+  assert.equal((await set(visitor.id, "checked_in")).status, 409);
+  assert.equal((await set(visitor.id, "approved")).status, 200);
+  const { data: pass } = await passOf(visitor.id);
+  assert.match(pass.code, /^\d{6}$/);
+  const token = /^https:\/\/nestops\.example\.test\/pass#([0-9a-f]{32})$/.exec(pass.link)[1];
+  assert.equal((await passOf(visitor.id)).data.code, pass.code, "opening it again keeps the same pass");
+  assert.equal((await passOf(visitor.id, other)).status, 404);
+  for (const as of [staff, owner]) {
+    assert.equal((await passOf(visitor.id, as)).status, 403);
+    const listed = (await ok("GET", "/api/visitors", as.token)).find(v => v.id === visitor.id);
+    assert.ok(!JSON.stringify(listed).includes(token) && !JSON.stringify(listed).includes(pass.code), "lists do not reveal passes");
+  }
+
+  // What the visitor sees
+  const seen = (await open(token)).data;
+  assert.deepEqual([seen.state, seen.visitorName, seen.propertyName, seen.code], ["valid", "Meera", "Test PG", pass.code]);
+  assert.ok(!/phone|room/i.test(Object.keys(seen).join()));
+  for (const bad of ["0".repeat(32), "x", null, pass.code]) assert.equal((await open(bad)).status, 404);
+
+  // The guard: by code, by link, in, and out
+  assert.equal((await call("POST", "/api/gate-pass/check", null, { code: pass.code })).status, 401);
+  for (const as of [tenant, owner]) assert.equal((await call("POST", "/api/gate-pass/check", as.token, { code: pass.code })).status, 403);
+  for (const code of [pass.code, `${pass.code.slice(0, 3)} ${pass.code.slice(3)}`, pass.link]) {
+    const result = await check(code);
+    assert.deepEqual([result.valid, result.action, result.visitor.name, result.visitor.id], [true, "checked_in", "Meera", visitor.id]);
+  }
+  assert.match((await check("https://example.test/")).reason, /not a NestOps/);
+  assert.match((await check("0".repeat(32))).reason, /No pass/);
+  const entries = await Promise.all([1, 2, 3].map(() => set(visitor.id, "checked_in")));
+  assert.deepEqual(entries.map(r => r.status).sort(), [200, 409, 409], "one entry, even when pressed at the same moment");
+  assert.equal((await check(pass.code)).action, "checked_out");
+  assert.equal((await set(visitor.id, "cancelled", tenant)).status, 409);
+  assert.equal((await set(visitor.id, "checked_out")).status, 200);
+  const used = await check(pass.link);
+  assert.deepEqual([used.valid, used.action], [false, null]);
+  assert.match(used.reason, /already been used/);
+  for (const status of ["checked_in", "approved", "cancelled"]) assert.notEqual((await set(visitor.id, status)).status, 200);
+  assert.equal((await set(visitor.id, "pending")).status, 400);
+  assert.deepEqual([(await open(token)).data.state, (await open(token)).data.code], ["used", null]);
+  const told = (await ok("GET", "/api/notifications", tenant.token)).items.map(n => n.title);
+  assert.deepEqual(told.filter(t => t.startsWith("Visitor")).sort(), ["Visitor approved", "Visitor arrived", "Visitor left"]);
+
+  // Wrong date
+  const [early, late] = [await approved(1), await approved(-1)];
+  assert.match((await check(early.code)).reason, /not today/);
+  assert.deepEqual([late.state, late.code, late.link], ["expired", null, null]);
+  assert.match((await check(sql(`SELECT pass_code FROM visitors WHERE id = '${late.id}'`))).reason, /expired/);
+
+  // Cancelled, by the tenant only
+  const cancelled = await approved(0);
+  assert.equal((await set(cancelled.id, "cancelled", other)).status, 403);
+  assert.equal((await set(cancelled.id, "cancelled", owner)).status, 403);
+  assert.equal((await set(cancelled.id, "cancelled", tenant)).status, 200);
+  assert.match((await check(cancelled.code)).reason, /cancelled/);
+  assert.equal((await set(cancelled.id, "checked_in")).status, 409);
+
+  // Another property's guard
+  const elsewhere = await register("staff");
+  await addStaff(otherOwner, elsewhere, (await createProperty(otherOwner)).id);
+  const today = await approved(0);
+  assert.deepEqual(await check(today.link, elsewhere), { valid: false, reason: "This pass is for another property" });
+  const unlinked = await register("staff");
+  assert.equal((await call("POST", "/api/gate-pass/check", unlinked.token, { code: today.code })).status, 403);
+});

@@ -329,14 +329,18 @@ BEGIN
         purpose         NVARCHAR(500) NOT NULL,
         expected_date   DATETIME2     NOT NULL,
         expected_time   NVARCHAR(50)  NULL,
-        status          NVARCHAR(50)  NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'checked_in', 'checked_out')),
+        status          NVARCHAR(50)  NOT NULL DEFAULT 'pending' CONSTRAINT ck_visitor_status CHECK (status IN ('pending', 'approved', 'rejected', 'checked_in', 'checked_out', 'cancelled')),
         approved_by_id  NVARCHAR(36)  NULL REFERENCES users(id), -- owner or staff
         check_in_time   DATETIME2     NULL,
         check_out_time  DATETIME2     NULL,
         notes           NVARCHAR(1000) NULL,
+        pass_token      CHAR(32)      NULL, -- gate pass: in the QR code and link
+        pass_code       CHAR(6)       NULL, -- gate pass: typed by the guard
         created_at      DATETIME2     NOT NULL DEFAULT GETDATE(),
         updated_at      DATETIME2     NOT NULL DEFAULT GETDATE()
     );
+    CREATE UNIQUE INDEX uq_visitor_pass_token ON visitors(pass_token) WHERE pass_token IS NOT NULL;
+    CREATE UNIQUE INDEX uq_visitor_pass_code ON visitors(property_id, pass_code) WHERE pass_code IS NOT NULL;
     CREATE INDEX idx_visitors_tenant   ON visitors(tenant_id);
     CREATE INDEX idx_visitors_property ON visitors(property_id);
     PRINT 'Table [visitors] created.';

@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Plus, UserCheck } from "lucide-react";
+import { Copy, Download, MessageCircle, Plus, QrCode, UserCheck } from "lucide-react";
 import { api } from "@/lib/api";
-import { Modal } from "@/components/ui/Modal";
+import { downloadPass, GatePass, whatsAppLink, type Pass } from "@/components/visitors/GatePass";
+import { ConfirmDialog, Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageLoader } from "@/components/ui/LoadingSpinner";
@@ -19,7 +20,24 @@ export default function TenantVisitors() {
   const [filter, setFilter] = useState("upcoming");
   const [form, setForm] = useState({ visitorName: "", visitorPhone: "", purpose: "", expectedDate: "", expectedTime: "" });
   const [saving, setSaving] = useState(false);
+  const [pass, setPass] = useState<(Pass & { visitorPhone: string }) | null>(null);
+  const [cancelling, setCancelling] = useState<Visitor | null>(null);
   const { success, error } = useToast();
+
+  const openPass = async (id: string) => {
+    const res = await api.get<Pass & { visitorPhone: string }>(`/api/visitors/${id}/pass`).catch(() => null);
+    if (res?.success && res.data) setPass(res.data);
+    else error(res?.error || "Could not open the gate pass");
+  };
+
+  const cancelVisit = async () => {
+    if (!cancelling) return;
+    const res = await api.put(`/api/visitors/${cancelling.id}`, { status: "cancelled" }).catch(() => null);
+    if (res?.success) success("Visit cancelled");
+    else error(res?.error || "Could not cancel the visit");
+    setCancelling(null);
+    fetchData();
+  };
 
   const fetchData = async () => {
     const res = await api.get<Visitor[]>("/api/visitors");
@@ -39,7 +57,7 @@ export default function TenantVisitors() {
   };
 
   const upcoming = visitors.filter(v => ["pending", "approved"].includes(v.status));
-  const history = visitors.filter(v => ["checked_in", "checked_out", "rejected"].includes(v.status));
+  const history = visitors.filter(v => ["checked_in", "checked_out", "rejected", "cancelled"].includes(v.status));
   const displayed = filter === "upcoming" ? upcoming : history;
 
   if (loading) return <PageLoader />;
@@ -98,10 +116,38 @@ export default function TenantVisitors() {
                   {v.expectedTime && <p className="text-xs text-slate-500">{v.expectedTime}</p>}
                 </div>
               </div>
+              {["pending", "approved", "checked_in"].includes(v.status) && (
+                <div className="flex justify-end gap-2 mt-3">
+                  {["pending", "approved"].includes(v.status) && <button onClick={() => setCancelling(v)} className="btn-secondary text-xs py-1.5">Cancel visit</button>}
+                  {v.status !== "pending" && <button onClick={() => openPass(v.id)} className="btn-primary text-xs py-1.5"><QrCode className="w-3.5 h-3.5" />Gate Pass</button>}
+                </div>
+              )}
             </div>
           ))}
         </div>
       )}
+
+      <Modal isOpen={!!pass} onClose={() => setPass(null)} title="Gate Pass" size="sm">
+        {pass && (
+          <div className="space-y-3">
+            <GatePass pass={pass} />
+            {pass.link && (
+              <>
+                <a href={whatsAppLink(pass, pass.visitorPhone)} target="_blank" rel="noopener noreferrer" className="btn-primary w-full justify-center">
+                  <MessageCircle className="w-4 h-4" />Share on WhatsApp
+                </a>
+                <div className="grid grid-cols-2 gap-3">
+                  <button onClick={() => downloadPass(pass).catch(() => error("Could not create the image"))} className="btn-secondary justify-center"><Download className="w-4 h-4" />Image</button>
+                  <button onClick={() => navigator.clipboard.writeText(pass.link!).then(() => success("Link copied"), () => error("Could not copy the link"))} className="btn-secondary justify-center"><Copy className="w-4 h-4" />Copy link</button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmDialog isOpen={!!cancelling} onClose={() => setCancelling(null)} onConfirm={cancelVisit} title="Cancel visit"
+        message={`${cancelling?.visitorName}'s visit will be cancelled and their gate pass will stop working.`} confirmText="Cancel visit" confirmVariant="danger" />
 
       {/* Register Visitor Modal */}
       <Modal isOpen={modal} onClose={() => setModal(false)} title="Register Visitor">

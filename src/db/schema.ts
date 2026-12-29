@@ -15,7 +15,7 @@ export type ComplaintCategory = "electrical" | "plumbing" | "cleaning" | "intern
 export type ComplaintPriority = "low" | "medium" | "high" | "critical";
 export type ComplaintStatus = "open" | "assigned" | "in_progress" | "resolved" | "closed";
 export type ExpenseCategory = "electricity" | "water" | "maintenance" | "cleaning" | "internet" | "staff" | "other";
-export type VisitorStatus = "pending" | "approved" | "rejected" | "checked_in" | "checked_out";
+export type VisitorStatus = "pending" | "approved" | "rejected" | "checked_in" | "checked_out" | "cancelled";
 export type PaymentMethod = "cash" | "upi" | "bank_transfer" | "cheque" | "other";
 
 export interface User {
