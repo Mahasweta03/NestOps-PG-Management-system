@@ -1,4 +1,5 @@
 "use client";
+import { giveFileToApp, inAndroidApp } from "@/lib/android-app";
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { formatDate } from "@/lib/utils";
@@ -76,6 +77,11 @@ export async function downloadPass(pass: Pass) {
   line(pass.propertyName, 708, "26px", "#475569");
   line(when(pass), 748, "26px", "#475569");
   line("One entry and one exit on this date", 810, "20px", "#64748b");
+  if (inAndroidApp()) {
+    const image = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
+    if (image) await giveFileToApp(image, `gate-pass-${pass.code}`, true);
+    return;
+  }
   const link = document.createElement("a");
   link.href = canvas.toDataURL("image/png");
   link.download = `gate-pass-${pass.code}.png`;

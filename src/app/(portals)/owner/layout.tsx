@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { OwnerSidebar } from "@/components/layout/OwnerSidebar";
 import { TopBar } from "@/components/layout/TopBar";
 import { useAuth } from "@/contexts/AuthContext";
-import { PageLoader } from "@/components/ui/LoadingSpinner";
+import { LoaderCover, PageLoader } from "@/components/ui/LoadingSpinner";
 
 export default function OwnerLayout({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -21,16 +21,19 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
     }
   }, [user, loading, router]);
 
-  if (loading || !user || user.role !== "owner") return <PageLoader />;
+  if (loading || !user || user.role !== "owner") return <PageLoader fullScreen />;
 
   return (
     <div className="flex h-screen bg-slate-50 overflow-hidden">
       <OwnerSidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <TopBar onMenuClick={() => setSidebarOpen(true)} />
-        <main className="flex-1 overflow-y-auto p-4 lg:p-8">
-          {children}
-        </main>
+        <div className="relative flex-1 min-h-0">
+          <main className="h-full overflow-y-auto p-4 lg:p-8">
+            {children}
+          </main>
+          <LoaderCover />
+        </div>
       </div>
     </div>
   );

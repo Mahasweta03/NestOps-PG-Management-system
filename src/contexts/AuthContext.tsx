@@ -17,9 +17,9 @@ interface AuthContextType {
   token: string | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
-  register: (data: { name: string; email: string; phone: string; password: string; role: string }) => Promise<{ success: boolean; error?: string }>;
+  register: (data: { name: string; email: string; phone: string; password: string }) => Promise<{ success: boolean; error?: string }>;
+  replaceToken: (token: string) => void;
   updateUser: (changes: Partial<User>) => void;
-  loginWithGoogle: (credential: string, role?: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
 }
 
@@ -83,7 +83,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const register = async (data: { name: string; email: string; phone: string; password: string; role: string }) => {
+  const register = async (data: { name: string; email: string; phone: string; password: string }) => {
     try {
       const res = await fetch("/api/auth/register", {
         method: "POST",
@@ -96,9 +96,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem("nestops_token", t);
         setToken(t);
         setUser(u);
-        if (u.role === "tenant") {
-          localStorage.setItem("nestops_tenant_created", String(Date.now()));
-        }
         await fetchMe(t);
         return { success: true };
       }
@@ -108,23 +105,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const loginWithGoogle = async (credential: string, role?: string) => {
-    try {
-      const res = await fetch("/api/auth/google", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ credential, role }),
-      });
-      const result = await res.json();
-      if (!result.success) return { success: false, error: result.error };
-      localStorage.setItem("nestops_token", result.data.token);
-      setToken(result.data.token);
-      setUser(result.data.user);
-      await fetchMe(result.data.token);
-      return { success: true };
-    } catch {
-      return { success: false, error: "Network error" };
-    }
+  /** Keeps this browser signed in after a password change, which ends every earlier session. */
+  const replaceToken = (t: string) => {
+    localStorage.setItem("nestops_token", t);
+    setToken(t);
   };
 
   const updateUser = (changes: Partial<User>) => setUser(current => current && { ...current, ...changes });
@@ -136,7 +120,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, loginWithGoogle, updateUser, logout }}>
+    <AuthContext.Provider value={{ user, token, loading, login, register, replaceToken, updateUser, logout }}>
       {children}
     </AuthContext.Provider>
   );

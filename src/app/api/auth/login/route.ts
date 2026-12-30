@@ -1,46 +1,36 @@
 import { NextRequest } from "next/server";
-import { query, mssql } from "@/db";
-import { comparePassword, signToken } from "@/lib/auth";
+import { accessProblem, findAccount, session } from "@/lib/accounts";
+import { comparePassword } from "@/lib/auth";
+import { allow, clientAddress, giveBack, TOO_MANY } from "@/lib/rate-limit";
 import { apiResponse, apiError } from "@/lib/utils";
-import type { AuthUser, User } from "@/db/schema";
+
+// Matches no password. Compared when there is no account, so both answers take equally long.
+const NO_ACCOUNT_HASH = "$2b$12$" + "x".repeat(53);
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { email, password } = body;
-
-    if (!email || !password) {
+    const { email: address, password } = await req.json();
+    if (typeof address !== "string" || typeof password !== "string" || !address.trim() || !password) {
       return apiError("Email and password are required", 400);
     }
+    const email = address.trim().slice(0, 255);
 
-    const user = await query<AuthUser>(
-      `SELECT TOP 1 u.*, COALESCE(o.name, t.name, s.name) AS name,
-        COALESCE(o.phone, t.phone, s.phone) AS phone
-       FROM users u
-       LEFT JOIN owners o ON o.user_id = u.id
-       LEFT JOIN tenants t ON t.user_id = u.id
-       LEFT JOIN staff s ON s.user_id = u.id
-       WHERE u.email = @email`,
-      { email: { value: email, type: mssql.NVarChar } }
-    ).then(r => r[0] ?? null);
+    const ip = clientAddress(req);
+    const person = `login:${email.toLowerCase()}`;
+    const limits = [
+      { key: `${person}:${ip}`, max: 5, minutes: 15 },
+      { key: person, max: 30, minutes: 15 }, // guesses spread over many addresses
+      { key: `login-from:${ip}`, max: 100, minutes: 15 }, // one address trying many accounts
+    ];
+    if (!allow(limits)) return apiError(TOO_MANY, 429);
 
-    if (!user) return apiError("Invalid credentials", 401);
-    if (!user.is_active) return apiError("Account is deactivated", 403);
+    const user = await findAccount("email", email);
+    const valid = await comparePassword(password, user?.password_hash ?? NO_ACCOUNT_HASH);
+    if (!user || !valid) return apiError("Invalid credentials", 401);
+    giveBack(...limits.map(l => l.key));
 
-    const valid = await comparePassword(password, user.password_hash);
-    if (!valid) return apiError("Invalid credentials", 401);
-
-    const token = signToken({
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      name: user.name,
-    });
-
-    return apiResponse({
-      token,
-      user: { id: user.id, name: user.name, email: user.email, role: user.role, phone: user.phone },
-    });
+    const problem = accessProblem(user);
+    return problem ? apiError(problem, 403) : apiResponse(session(user));
   } catch (err) {
     console.error("Login error:", err);
     return apiError("Login failed", 500);

@@ -1,6 +1,8 @@
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
+import { MIN_PASSWORD_LENGTH } from "@/lib/utils";
 import { randomInt } from "crypto";
+import { query, mssql } from "@/db";
 
 /** Never has a default: anyone who reads the code could use it to sign in as anybody. */
 function jwtSecret(): string {
@@ -16,15 +18,27 @@ export interface JWTPayload {
   email: string;
   role: "owner" | "tenant" | "staff";
   name: string;
+  /** users.session_version when this was issued. */
+  version: number;
 }
+
+/** What is wrong with a new password, or null. bcrypt ignores everything after 72 bytes. */
+export function passwordProblem(password: unknown): string | null {
+  if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) return `Password must be at least ${MIN_PASSWORD_LENGTH} characters`;
+  return Buffer.byteLength(password) > 72 ? "Password is too long" : null;
+}
+
+/** SQL that is 1 for a tenant who moved out more than 30 days ago. Needs tenants joined as t. */
+export const ACCESS_ENDED = `CAST(CASE WHEN t.status = 'moved_out'
+  AND DATEADD(DAY, 30, ISNULL(t.move_out_date, t.updated_at)) < GETDATE() THEN 1 ELSE 0 END AS BIT)`;
 
 export function signToken(payload: JWTPayload): string {
   return jwt.sign(payload, jwtSecret(), { expiresIn: JWT_EXPIRES_IN });
 }
 
-export function verifyToken(token: string): JWTPayload | null {
+function verifyToken(token: string): JWTPayload | null {
   try {
-    return jwt.verify(token, jwtSecret()) as JWTPayload;
+    return jwt.verify(token, jwtSecret(), { algorithms: ["HS256"] }) as JWTPayload;
   } catch {
     return null;
   }
@@ -44,7 +58,7 @@ export async function comparePassword(password: string, hash: string): Promise<b
   return bcrypt.compare(password, hash);
 }
 
-export function extractToken(request: Request): string | null {
+function extractToken(request: Request): string | null {
   const authHeader = request.headers.get("Authorization");
   if (authHeader?.startsWith("Bearer ")) {
     return authHeader.slice(7);
@@ -57,8 +71,22 @@ export function extractToken(request: Request): string | null {
   return null;
 }
 
-export function getAuthUser(request: Request): JWTPayload | null {
+/**
+ * Who is making this request. Checked against the database every time, so a new password,
+ * a changed role or a closed account takes effect at once instead of when the token expires.
+ */
+export async function getAuthUser(request: Request): Promise<JWTPayload | null> {
   const token = extractToken(request);
-  if (!token) return null;
-  return verifyToken(token);
+  const session = token && verifyToken(token);
+  if (!session) return null;
+  const [user] = await query<JWTPayload>(
+    `SELECT u.id AS userId, u.email, u.role, u.session_version AS version, COALESCE(o.name, t.name, s.name) AS name
+     FROM users u
+     LEFT JOIN owners o ON o.user_id = u.id
+     LEFT JOIN tenants t ON t.user_id = u.id
+     LEFT JOIN staff s ON s.user_id = u.id
+     WHERE u.id = @id AND u.is_active = 1 AND ${ACCESS_ENDED} = 0`,
+    { id: { value: session.userId, type: mssql.NVarChar } }
+  );
+  return user && user.version === session.version ? user : null;
 }

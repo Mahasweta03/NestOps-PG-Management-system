@@ -1,31 +1,26 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Eye, EyeOff, Home, User } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { AuthCard } from "@/components/auth/AuthCard";
-import { GoogleSignIn } from "@/components/auth/GoogleSignIn";
 import { useRedirectSignedIn } from "@/lib/use-redirect-signed-in";
 import { useToast } from "@/components/ui/Toast";
-
-const roles = [
-  { value: "owner", label: "PG Owner", desc: "Manage properties & tenants", icon: Home },
-  { value: "tenant", label: "Tenant", desc: "View room, rent & more", icon: User },
-];
+import { MIN_PASSWORD_LENGTH } from "@/lib/utils";
 
 export default function RegisterPage() {
   const { register } = useAuth();
   useRedirectSignedIn();
   const { error: showError } = useToast();
-  const [form, setForm] = useState({ name: "", email: "", phone: "", password: "", confirmPassword: "", role: "tenant" });
+  const [form, setForm] = useState({ name: "", email: "", phone: "", password: "", confirmPassword: "" });
   const [showPw, setShowPw] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // True only on a new system that has no owner yet
-  const [ownerSetup, setOwnerSetup] = useState(false);
+  const [ownerSetup, setOwnerSetup] = useState<boolean | null>(null);
   useEffect(() => {
-    api.get<{ ownerSetup: boolean }>("/api/auth/register").then(res => setOwnerSetup(Boolean(res.data?.ownerSetup)), () => {});
+    api.get<{ ownerSetup: boolean }>("/api/auth/register").then(res => setOwnerSetup(Boolean(res.data?.ownerSetup)), () => setOwnerSetup(false));
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -34,8 +29,8 @@ export default function RegisterPage() {
       showError("Passwords do not match");
       return;
     }
-    if (form.password.length < 6) {
-      showError("Password must be at least 6 characters");
+    if (form.password.length < MIN_PASSWORD_LENGTH) {
+      showError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
       return;
     }
     setSubmitting(true);
@@ -46,8 +41,16 @@ export default function RegisterPage() {
     }
   };
 
+  if (!ownerSetup) {
+    return (
+      <AuthCard title="Accounts are by invitation" subtitle={ownerSetup === null ? "Checking..." : "Ask your PG owner for an invite. The email has a link to create your account."}>
+        <Link href="/login" className="text-sm text-brand-600 font-medium hover:text-brand-700">Go to sign in</Link>
+      </AuthCard>
+    );
+  }
+
   return (
-    <AuthCard wide title="Create account" subtitle={ownerSetup ? "Set up NestOps as the owner, or join as a tenant" : "Register as a tenant"}>
+    <AuthCard wide title="Set up NestOps" subtitle="Create the owner account. Staff and tenants join by invitation.">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -87,46 +90,11 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            {ownerSetup && (
-              <div>
-                <label className="label">Select Your Role</label>
-                <div className="grid grid-cols-2 gap-3">
-                  {roles.map(role => {
-                    const Icon = role.icon;
-                    const isSelected = form.role === role.value;
-                    return (
-                      <button
-                        key={role.value}
-                        type="button"
-                        onClick={() => setForm(p => ({ ...p, role: role.value }))}
-                        className={`p-3 rounded-xl border-2 text-left transition-all ${
-                          isSelected
-                            ? "border-brand-500 bg-brand-50"
-                            : "border-slate-200 hover:border-slate-300"
-                        }`}
-                      >
-                        <Icon className={`w-5 h-5 mb-1 ${
-                          isSelected
-                            ? "text-brand-600"
-                            : "text-slate-400"
-                        }`} />
-                        <div className="font-medium text-xs text-slate-900">{role.label}</div>
-                        <div className="text-xs text-slate-500">{role.desc}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
             <button type="submit" disabled={submitting} className="btn-primary w-full justify-center py-2.5 text-base">
               {submitting ? "Creating account..." : "Create Account"}
             </button>
           </form>
 
-          <GoogleSignIn role={form.role} note={`You'll be registered as: ${roles.find(r => r.value === form.role)?.label}`} />
-
-          <p className="mt-4 text-center text-xs text-slate-500">Staff join by invitation. Ask your PG owner to send you one.</p>
           <div className="mt-4 text-center text-sm text-slate-500">
             Already have an account?{" "}
             <Link href="/login" className="text-brand-600 font-medium hover:text-brand-700">Sign in</Link>

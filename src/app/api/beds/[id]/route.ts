@@ -7,7 +7,7 @@ import { eq } from "@/db/query-builder";
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     if (authUser.role !== "owner") return apiError("Forbidden", 403);
 

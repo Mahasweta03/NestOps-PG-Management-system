@@ -1,10 +1,10 @@
 import { NextRequest } from "next/server";
 import { isUniqueViolation } from "@/db";
-import { createAccount, findAccount, ownerExists, RegistrationClosed } from "@/lib/accounts";
-import { hashPassword } from "@/lib/auth";
+import { createOwner, INVITE_ONLY, ownerExists, RegistrationClosed } from "@/lib/accounts";
+import { hashPassword, passwordProblem } from "@/lib/auth";
 import { apiResponse, apiError } from "@/lib/utils";
 
-/** Tells the Register page whether to offer owner sign-up. */
+/** Tells the Register page whether this is a new system that still needs its owner. */
 export async function GET() {
   try {
     return apiResponse({ ownerSetup: !(await ownerExists()) });
@@ -14,17 +14,24 @@ export async function GET() {
   }
 }
 
+/** Creates the first owner. After that, everyone joins through an invite. */
 export async function POST(req: NextRequest) {
   try {
-    const { name, email, phone, password, role } = await req.json();
+    // Checked first, so the answer never depends on whether an email has an account.
+    if (await ownerExists()) return apiError(INVITE_ONLY, 403);
 
-    if (!name || !email || !password || !role) {
-      return apiError("Name, email, password, and role are required", 400);
+    const { name, email, phone, password } = await req.json();
+    if (typeof name !== "string" || !name.trim() || typeof email !== "string" || !email.trim()) {
+      return apiError("Name and email are required", 400);
     }
-    if (typeof password !== "string" || password.length < 6) return apiError("Password must be at least 6 characters", 400);
-    if (await findAccount("email", email)) return apiError("Email already registered", 409);
-
-    return apiResponse(await createAccount({ name, email, phone, role, passwordHash: await hashPassword(password) }), 201);
+    const problem = passwordProblem(password);
+    if (problem) return apiError(problem, 400);
+    return apiResponse(await createOwner({
+      name: name.trim(),
+      email: email.trim(),
+      phone: typeof phone === "string" ? phone.trim() : null,
+      passwordHash: await hashPassword(password),
+    }), 201);
   } catch (err) {
     if (err instanceof RegistrationClosed) return apiError(err.message, 403);
     if (isUniqueViolation(err)) return apiError("Email already registered", 409);

@@ -11,7 +11,7 @@ import { Modal } from "@/components/ui/Modal";
 import { StatCard } from "@/components/ui/StatCard";
 import { RevenueChart } from "@/components/ui/Charts";
 import { Breakdown, kycSegments, occupancySegments, rentSegments } from "@/components/ui/Breakdown";
-import { SkeletonCard } from "@/components/ui/LoadingSpinner";
+import { PageLoader } from "@/components/ui/LoadingSpinner";
 
 interface Analytics {
   summary: {
@@ -69,6 +69,8 @@ export default function OwnerDashboard() {
     return "Good evening";
   };
 
+  if (loading) return <PageLoader />;
+
   return (
     <div className="space-y-6">
       <Modal isOpen={demoLogins.length > 0} onClose={() => setDemoLogins([])} title="Demo logins">
@@ -108,18 +110,10 @@ export default function OwnerDashboard() {
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {loading ? (
-          <>
-            <SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard />
-          </>
-        ) : (
-          <>
-            <StatCard icon={Building2} label="Properties" value={data?.summary.properties || 0} sub="Active" href="/owner/properties" />
-            <StatCard icon={Users} label="Tenants" value={data?.summary.tenants || 0} sub="Active" href="/owner/tenants" />
-            <StatCard icon={TrendingUp} label="Occupancy" value={`${data?.summary.occupancyRate || 0}%`} sub="Beds occupied" href="/owner/rooms" />
-            <StatCard icon={CreditCard} label="Pending rent" value={formatCurrency(data?.summary.pendingRent || 0)} sub="To be collected" tone="warning" href="/owner/rent" />
-          </>
-        )}
+        <StatCard icon={Building2} label="Properties" value={data?.summary.properties || 0} sub="Active" href="/owner/properties" />
+        <StatCard icon={Users} label="Tenants" value={data?.summary.tenants || 0} sub="Active" href="/owner/tenants" />
+        <StatCard icon={TrendingUp} label="Occupancy" value={`${data?.summary.occupancyRate || 0}%`} sub="Beds occupied" href="/owner/rooms" />
+        <StatCard icon={CreditCard} label="Pending rent" value={formatCurrency(data?.summary.pendingRent || 0)} sub="To be collected" tone="warning" href="/owner/rent" />
       </div>
 
       {/* Charts Row */}

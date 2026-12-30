@@ -19,6 +19,8 @@
   --color-brand-900: #123441;
   --color-brand-950: #0a212b;
 
+  --loader-cycle: 1.4s; /* the same as CYCLE in src/lib/loader.ts */
+
   --shadow-card: 0 1px 2px rgb(10 33 43 / 0.05), 0 1px 1px rgb(10 33 43 / 0.03);
   --shadow-raised: 0 8px 24px -8px rgb(10 33 43 / 0.16), 0 2px 6px -2px rgb(10 33 43 / 0.08);
 }
@@ -111,7 +113,33 @@
   animation: pop-in 160ms ease-out;
 }
 
+/* The house in PageLoader: its outline is drawn, it fills in, then it starts again. */
+@keyframes loader-draw {
+  0% { stroke-dashoffset: 1; }
+  50%, 85% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+
+@keyframes loader-fill {
+  0%, 45% { opacity: 0; }
+  62%, 85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.loader-outline {
+  stroke-dasharray: 1;
+  animation: loader-draw var(--loader-cycle) ease-in-out infinite;
+}
+
+.loader-fill {
+  animation: loader-fill var(--loader-cycle) ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .loader-outline, .loader-fill {
+    animation: none;
+  }
+
   *, ::before, ::after {
     animation-duration: 1ms !important;
     transition-duration: 1ms !important;

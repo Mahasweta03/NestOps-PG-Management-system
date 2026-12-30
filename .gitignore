@@ -22,3 +22,6 @@ next-env.d.ts
 
 # Passwords of the demo accounts.
 /demo-logins.txt
+
+# The Android app
+*.apk

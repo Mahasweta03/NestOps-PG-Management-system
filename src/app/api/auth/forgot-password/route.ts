@@ -1,7 +1,8 @@
 import { after, NextRequest } from "next/server";
 import { createHash, randomBytes } from "crypto";
 import { query, mssql } from "@/db";
-import { findAccount } from "@/lib/accounts";
+import { accessProblem, findAccount } from "@/lib/accounts";
+import { allow, clientAddress, TOO_MANY } from "@/lib/rate-limit";
 import { mailConfigured, sendMail } from "@/lib/mail";
 import { apiResponse, apiError } from "@/lib/utils";
 
@@ -10,6 +11,7 @@ export async function POST(req: NextRequest) {
     if (!mailConfigured()) return apiError("Password reset emails are not set up yet", 503);
     const { email } = await req.json();
     if (typeof email !== "string" || !email.trim()) return apiError("Email is required", 400);
+    if (!allow([{ key: `forgot:${clientAddress(req)}`, max: 20, minutes: 15 }])) return apiError(TOO_MANY, 429);
 
     // Runs after the reply, so neither the answer nor its timing reveals who has an account.
     after(() => sendResetLink(email.trim()).catch(err => console.error("Password reset email error:", err)));
@@ -22,7 +24,7 @@ export async function POST(req: NextRequest) {
 
 async function sendResetLink(email: string) {
   const user = await findAccount("email", email);
-  if (!user?.is_active) return;
+  if (!user || accessProblem(user)) return;
 
   const token = randomBytes(32).toString("hex");
   const saved = await query(

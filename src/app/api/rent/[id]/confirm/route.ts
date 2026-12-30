@@ -8,7 +8,7 @@ import { apiResponse, apiError } from "@/lib/utils";
 /** Checks with Razorpay whether the tenant's payment went through. */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     if (authUser.role !== "tenant") return apiError("Forbidden", 403);
     const keys = razorpayKeys();

@@ -1,3 +1,4 @@
+import { inAndroidApp } from "@/lib/android-app";
 import { api } from "@/lib/api";
 
 interface CheckoutResponse { razorpay_payment_id: string; razorpay_order_id: string; razorpay_signature: string }
@@ -33,6 +34,8 @@ export async function payRent(rentId: string, description: string, user: { name?
       name: "NestOps",
       description,
       prefill: { name: user?.name, email: user?.email, contact: user?.phone || undefined },
+      // Lets the Android app open GPay, PhonePe and other UPI apps from inside it.
+      ...(inAndroidApp() && { webview_intent: true }),
       theme: { color: "#2563eb" },
       // UPI apps (GPay, PhonePe, Paytm...) first, then the other methods.
       config: { display: { blocks: { upi: { name: "Pay with UPI", instruments: [{ method: "upi" }] } }, sequence: ["block.upi"], preferences: { show_default_blocks: true } } },

@@ -7,7 +7,7 @@ import { apiResponse, apiError, formatDate } from "@/lib/utils";
 /** The guard's check of a scanned QR code or a typed 6-digit code. It only looks; checking in is a separate step. */
 export async function POST(req: NextRequest) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     if (authUser.role !== "staff") return apiError("Forbidden", 403);
     const propertyId = await staffProperty(authUser.userId);

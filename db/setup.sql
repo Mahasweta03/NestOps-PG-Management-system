@@ -33,7 +33,8 @@ BEGIN
         password_hash   NVARCHAR(255) NOT NULL,
         role            NVARCHAR(50)  NOT NULL CHECK (role IN ('owner', 'tenant', 'staff')),
         is_active       BIT           NOT NULL DEFAULT 1,
-        google_sub      NVARCHAR(255) NULL, -- Google account ID, once linked
+        google_sub      NVARCHAR(255) NULL, -- not used: Google sign-in was removed
+        session_version INT           NOT NULL CONSTRAINT df_session_version DEFAULT 1, -- raising it signs the person out everywhere
         created_at      DATETIME2     NOT NULL DEFAULT GETDATE(),
         updated_at      DATETIME2     NOT NULL DEFAULT GETDATE()
     );
@@ -410,9 +411,9 @@ BEGIN
 END
 GO
 
--- ─── Staff invites ───────────────────────────────────────────────────────────
-IF OBJECT_ID('dbo.staff_invites') IS NULL
-    CREATE TABLE dbo.staff_invites (
+-- ─── Invites for staff and tenants ───────────────────────────────────────────
+IF OBJECT_ID('dbo.invites') IS NULL
+    CREATE TABLE dbo.invites (
         id          NVARCHAR(36)   NOT NULL PRIMARY KEY,
         token_hash  CHAR(64)       NOT NULL UNIQUE, -- SHA-256; the token itself is only in the email
         email       NVARCHAR(255)  NOT NULL,
@@ -420,6 +421,12 @@ IF OBJECT_ID('dbo.staff_invites') IS NULL
         property_id NVARCHAR(36)   NOT NULL REFERENCES dbo.properties(id) ON DELETE CASCADE,
         expires_at  DATETIME2      NOT NULL,
         created_at  DATETIME2      NOT NULL DEFAULT SYSUTCDATETIME(),
+        role         NVARCHAR(50)   NOT NULL CONSTRAINT df_invite_role DEFAULT 'staff'
+                                    CONSTRAINT ck_invite_role CHECK (role IN ('staff', 'tenant')),
+        room_id      NVARCHAR(36)   NULL REFERENCES dbo.rooms(id), -- the last four are for tenants
+        bed_id       NVARCHAR(36)   NULL REFERENCES dbo.beds(id),
+        rent_amount  DECIMAL(10, 2) NULL,
+        move_in_date DATETIME2      NULL,
         INDEX idx_staff_invites_email (email)
     );
 GO

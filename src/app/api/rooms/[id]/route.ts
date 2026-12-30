@@ -6,7 +6,7 @@ import type { Room, Property } from "@/db/schema";
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     if (authUser.role !== "owner") return apiError("Forbidden", 403);
 
@@ -63,7 +63,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     if (authUser.role !== "owner") return apiError("Forbidden", 403);
 

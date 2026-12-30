@@ -8,7 +8,7 @@ import { eq, desc, and, gte } from "@/db/query-builder";
 
 export async function GET(req: NextRequest) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     if (authUser.role !== "tenant") return apiError("Forbidden", 403);
 

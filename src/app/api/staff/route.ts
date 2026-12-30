@@ -2,8 +2,7 @@ import { NextRequest } from "next/server";
 import { query, mssql } from "@/db";
 import { getAuthUser } from "@/lib/auth";
 import { findAccount } from "@/lib/accounts";
-import { inviteStaff } from "@/lib/invites";
-import { mailConfigured } from "@/lib/mail";
+import { sendInvite, validEmail } from "@/lib/invites";
 import { notifyUser } from "@/lib/notify";
 import { apiResponse, apiError } from "@/lib/utils";
 
@@ -23,7 +22,7 @@ const welcome = (userId: string, property: string) =>
 /** The owner's staff. */
 export async function GET(req: NextRequest) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     if (authUser.role !== "owner") return apiError("Forbidden", 403);
     return apiResponse(await query(
@@ -40,12 +39,12 @@ export async function GET(req: NextRequest) {
 /** Emails an invite. Staff who already have an account and no property are added straight away. */
 export async function POST(req: NextRequest) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     if (authUser.role !== "owner") return apiError("Forbidden", 403);
     const { name, email: address, propertyId } = await req.json();
-    const email = typeof address === "string" ? address.trim() : "";
-    if (email.length > 255 || !/^[^\s@,;:<>"()]+@[^\s@,;:<>"()]+\.[^\s@,;:<>"()]+$/.test(email)) return apiError("Enter a valid email address", 400);
+    const email = validEmail(address);
+    if (!email) return apiError("Enter a valid email address", 400);
     const property = await ownedProperty(propertyId, authUser.userId);
     if (!property) return apiError("Property not found", 404);
 
@@ -63,10 +62,8 @@ export async function POST(req: NextRequest) {
     // The same answer for every kind of account, so owners cannot look up each other's staff.
     if (await findAccount("email", email)) return apiError("This email already has an account that can't be added as staff", 409);
     if (typeof name !== "string" || !name.trim() || name.trim().length > 255) return apiError("Name is required", 400);
-    if (!mailConfigured()) return apiError("Invite emails are not set up yet", 503);
-    const result = await inviteStaff({ name: name.trim(), email, ownerId: authUser.userId, property });
-    if (result === "wait") return apiError("An invite was just sent. Please wait a minute before sending another.", 429);
-    return apiResponse({ invited: true }, 201);
+    const problem = await sendInvite({ role: "staff", name: name.trim(), email, ownerId: authUser.userId, property });
+    return problem ? apiError(problem.error, problem.status) : apiResponse({ invited: true }, 201);
   } catch (err) {
     console.error("Staff POST error:", err);
     return apiError("Could not send the invite. Please try again.", 500);
@@ -76,7 +73,7 @@ export async function POST(req: NextRequest) {
 /** Moves one of the owner's staff to another of their properties, or removes them (propertyId null). */
 export async function PUT(req: NextRequest) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     if (authUser.role !== "owner") return apiError("Forbidden", 403);
     const { id, propertyId } = await req.json();

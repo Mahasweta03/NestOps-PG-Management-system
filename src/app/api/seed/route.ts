@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
   let started: string | null = null;
   const created = { users: [] as string[], properties: [] as string[] };
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     if (authUser.role !== "owner") return apiError("Forbidden", 403);
 

@@ -1,10 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Eye, EyeOff } from "lucide-react";
+import { api } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { AuthCard } from "@/components/auth/AuthCard";
-import { GoogleSignIn } from "@/components/auth/GoogleSignIn";
 import { useRedirectSignedIn } from "@/lib/use-redirect-signed-in";
 import { useToast } from "@/components/ui/Toast";
 
@@ -16,6 +16,12 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // True only on a new system that has no owner yet
+  const [ownerSetup, setOwnerSetup] = useState(false);
+  useEffect(() => {
+    api.get<{ ownerSetup: boolean }>("/api/auth/register").then(res => setOwnerSetup(Boolean(res.data?.ownerSetup)), () => {});
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,13 +85,10 @@ export default function LoginPage() {
               </button>
             </form>
 
-            <GoogleSignIn />
-
             <div className="mt-4 text-center text-sm text-slate-500">
-              Don&apos;t have an account?{" "}
-              <Link href="/register" className="text-brand-600 font-medium hover:text-brand-700">
-                Register
-              </Link>
+              {ownerSetup ? (
+                <>New system? <Link href="/register" className="text-brand-600 font-medium hover:text-brand-700">Set up the owner account</Link></>
+              ) : "New here? Ask your PG owner for an invite."}
             </div>
     </AuthCard>
   );

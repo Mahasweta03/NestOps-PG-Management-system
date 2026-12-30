@@ -1,5 +1,11 @@
-import React from "react";
+"use client";
+import React, { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { loaderState, onLoaderChange, startLoader, stopLoader, type LoaderState } from "@/lib/loader";
 import { cn } from "@/lib/utils";
+
+// The same drawing as Logo.tsx and icon.svg
+const HOUSE = "M8 15.2 16 8l8 7.2V24h-5.2v-5.2h-5.6V24H8z";
+const HIDDEN: LoaderState = { visible: false, fullScreen: false, delay: 0 };
 
 export function LoadingSpinner({ className }: { className?: string }) {
   return (
@@ -9,23 +15,45 @@ export function LoadingSpinner({ className }: { className?: string }) {
   );
 }
 
-export function PageLoader() {
+/** The NestOps house drawing itself. The Android app shows the same animation. */
+function House({ delay = 0, large }: { delay?: number; large?: boolean }) {
+  const style = { animationDelay: `${delay}ms` };
   return (
-    <div className="flex items-center justify-center h-64">
-      <div className="text-center">
-        <div className="w-10 h-10 border-4 border-brand-100 border-t-brand-600 rounded-full animate-spin mx-auto mb-3" />
-        <p className="text-sm text-slate-500">Loading...</p>
-      </div>
+    <>
+      <svg viewBox="0 0 32 32" className={large ? "w-28 h-28" : "w-20 h-20"} aria-hidden="true">
+        <rect width="32" height="32" rx="8" className="fill-brand-600" />
+        <path d={HOUSE} style={style} className="loader-fill fill-white" />
+        <path d={HOUSE} style={style} pathLength={1} className="loader-outline fill-none stroke-white" strokeWidth={1.2} strokeLinejoin="round" strokeLinecap="round" />
+      </svg>
+      <p className="text-sm font-medium text-slate-500">Loading...</p>
+    </>
+  );
+}
+
+/** Put this where content is still loading. LoaderCover keeps it on screen until the animation is complete. */
+export function PageLoader({ fullScreen = false }: { fullScreen?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // On a first visit the animation has been running since before the page's code arrived.
+    const running = ref.current?.querySelector(".loader-outline")?.getAnimations()[0]?.currentTime;
+    startLoader(fullScreen, typeof running === "number" ? running : 0);
+    return stopLoader;
+  }, [fullScreen]);
+
+  return (
+    <div ref={ref} role="status" className={cn("flex flex-col items-center justify-center gap-4", fullScreen ? "min-h-screen" : "h-64")}>
+      <House large={fullScreen} />
     </div>
   );
 }
 
-export function SkeletonCard() {
+/** Covers the content with the loader: the whole window, or only the part of the page it is placed in. */
+export function LoaderCover({ fullScreen = false }: { fullScreen?: boolean }) {
+  const loader = useSyncExternalStore(onLoaderChange, loaderState, () => HIDDEN);
+  if (!loader.visible || loader.fullScreen !== fullScreen) return null;
   return (
-    <div className="bg-white rounded-xl p-5 border border-slate-100 animate-pulse">
-      <div className="h-4 bg-slate-200 rounded w-1/3 mb-3" />
-      <div className="h-8 bg-slate-200 rounded w-1/2 mb-2" />
-      <div className="h-3 bg-slate-200 rounded w-2/3" />
+    <div aria-hidden="true" className={cn("inset-0 flex flex-col items-center justify-center gap-4 bg-slate-50", fullScreen ? "fixed z-60" : "absolute z-30")}>
+      <House delay={loader.delay} large={fullScreen} />
     </div>
   );
 }

@@ -1,3 +1,5 @@
+import { giveFileToApp, inAndroidApp } from "@/lib/android-app";
+
 const getToken = () => {
   if (typeof window !== "undefined") {
     return localStorage.getItem("nestops_token");
@@ -34,20 +36,25 @@ export const api = {
 /** Opens a protected file in a new tab. Returns an error message if it could not be opened. */
 export async function openFile(url: string): Promise<string | null> {
   // Opened before the request, while the browser still counts this as the user's click.
-  const tab = window.open("", "_blank");
-  if (!tab) return "Allow pop-ups for this site to view documents";
+  const tab = inAndroidApp() ? null : window.open("", "_blank");
+  if (!tab && !inAndroidApp()) return "Allow pop-ups for this site to view documents";
   try {
     const res = await fetch(url, { headers: { Authorization: `Bearer ${getToken()}` } });
     if (!res.ok) {
-      tab.close();
+      tab?.close();
       return (await res.json()).error || "Failed to open document";
     }
-    const blobUrl = URL.createObjectURL(await res.blob());
+    const file = await res.blob();
+    if (!tab) {
+      await giveFileToApp(file, "document");
+      return null;
+    }
+    const blobUrl = URL.createObjectURL(file);
     tab.location.href = blobUrl;
     setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
     return null;
   } catch {
-    tab.close();
+    tab?.close();
     return "Failed to open document";
   }
 }

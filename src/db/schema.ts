@@ -24,11 +24,14 @@ export interface User {
   password_hash: string;
   role: UserRole;
   is_active: boolean;
+  session_version: number;
   created_at: Date;
   updated_at: Date;
 }
 
 export interface AuthUser extends User {
+  /** A tenant whose 30 days after moving out are over. */
+  access_ended: boolean;
   name: string;
   phone: string | null;
 }

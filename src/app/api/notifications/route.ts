@@ -5,7 +5,7 @@ import { apiResponse, apiError } from "@/lib/utils";
 
 export async function GET(req: NextRequest) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     const id = { value: authUser.userId, type: mssql.NVarChar };
     const [{ unread }] = await query<{ unread: number }>(
@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
 /** Marks all of the user's notifications as read. */
 export async function PUT(req: NextRequest) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     await execute("UPDATE notifications SET read_at = SYSUTCDATETIME() WHERE user_id = @id AND read_at IS NULL", {
       id: { value: authUser.userId, type: mssql.NVarChar },

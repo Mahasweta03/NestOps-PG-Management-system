@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/components/ui/Toast";
+import { MIN_PASSWORD_LENGTH } from "@/lib/utils";
 
 /** Runs a save request and shows its real outcome. Returns the saved data, or undefined if it failed. */
 export function useSave() {
@@ -70,6 +71,7 @@ export function ProfileForm() {
 }
 
 export function PasswordForm() {
+  const { replaceToken } = useAuth();
   const { error } = useToast();
   const { saving, save } = useSave();
   const [currentPassword, setCurrentPassword] = useState("");
@@ -79,8 +81,8 @@ export function PasswordForm() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPassword !== confirmPassword) { error("Passwords do not match"); return; }
-    const saved = await save("/api/auth/password", { currentPassword, newPassword }, "Password changed!");
-    if (saved) { setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); }
+    const saved = await save<{ token: string }>("/api/auth/password", { currentPassword, newPassword }, "Password changed. Other devices have been signed out.");
+    if (saved) { replaceToken(saved.token); setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); }
   };
 
   return (
@@ -95,12 +97,12 @@ export function PasswordForm() {
         <div>
           <label className="label" htmlFor="new-password">New Password</label>
           <input id="new-password" className="input" type="password" autoComplete="new-password" placeholder="••••••••"
-            value={newPassword} onChange={e => setNewPassword(e.target.value)} minLength={6} required />
+            value={newPassword} onChange={e => setNewPassword(e.target.value)} minLength={MIN_PASSWORD_LENGTH} required />
         </div>
         <div>
           <label className="label" htmlFor="confirm-password">Confirm New Password</label>
           <input id="confirm-password" className="input" type="password" autoComplete="new-password" placeholder="••••••••"
-            value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} minLength={6} required />
+            value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} minLength={MIN_PASSWORD_LENGTH} required />
         </div>
         <button type="submit" disabled={saving} className="btn-primary">{saving ? "Updating..." : "Update Password"}</button>
       </form>

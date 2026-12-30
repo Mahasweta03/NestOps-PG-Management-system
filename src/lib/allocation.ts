@@ -12,7 +12,7 @@ export class AllocationError extends Error {
 }
 
 /** Forms send "" for "nothing selected". undefined still means "not provided". */
-function optionalId(value: unknown): string | null | undefined {
+export function optionalId(value: unknown): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
   if (typeof value !== "string") throw new AllocationError("Invalid allocation ID", 400);
@@ -20,7 +20,7 @@ function optionalId(value: unknown): string | null | undefined {
 }
 
 /** Only an explicit null clears a date; a missing or blank one leaves it unchanged. */
-function optionalDate(value: unknown, label: string): Date | null | undefined {
+export function optionalDate(value: unknown, label: string): Date | null | undefined {
   if (value === undefined || value === "") return undefined;
   if (value === null) return null;
   const date = new Date(value as string);
@@ -28,7 +28,7 @@ function optionalDate(value: unknown, label: string): Date | null | undefined {
   return date;
 }
 
-function optionalAmount(value: unknown): string | null | undefined {
+export function optionalAmount(value: unknown): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
   const amount = Number(value);
@@ -110,7 +110,12 @@ BEGIN TRY
     status        = COALESCE(@status, status),
     rent_amount   = CASE WHEN @setRent = 1 THEN @rentAmount ELSE rent_amount END,
     move_in_date  = CASE WHEN @setMoveIn = 1 THEN @moveInDate ELSE move_in_date END,
-    move_out_date = CASE WHEN @setMoveOut = 1 THEN @moveOutDate ELSE move_out_date END,
+    -- Always set for someone who moved out: their access ends 30 days later.
+    move_out_date = CASE WHEN COALESCE(@status, status) = 'moved_out'
+                           THEN COALESCE(@moveOutDate, CASE WHEN status = 'moved_out' THEN move_out_date END, GETDATE())
+                         WHEN @setMoveOut = 1 THEN @moveOutDate
+                         WHEN status = 'moved_out' THEN NULL -- they came back
+                         ELSE move_out_date END,
     updated_at    = GETDATE()
   WHERE id = @tenantId;
 

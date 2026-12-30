@@ -1,12 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Search, Plus, Eye, Users, Building, Bed } from "lucide-react";
+import { Search, Eye, Users, Building, UserPlus } from "lucide-react";
 import { api } from "@/lib/api";
 import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageLoader } from "@/components/ui/LoadingSpinner";
 import { useToast } from "@/components/ui/Toast";
+import { TenantInvites } from "@/components/tenants/TenantInvites";
 import { formatDate } from "@/lib/utils";
 
 interface TenantRow {
@@ -39,10 +40,11 @@ export default function TenantsPage() {
   const [accountLoading, setAccountLoading] = useState(false);
   const [allocForm, setAllocForm] = useState({ propertyId: "", roomId: "", bedId: "", status: "active", rentAmount: "", moveInDate: "" });
   const [saving, setSaving] = useState(false);
+  const [inviting, setInviting] = useState(false);
   const { success, error } = useToast();
 
+  // Refreshes in place: showing the loader again would close open forms and lose what was typed.
   const fetchData = async () => {
-    setLoading(true);
     const [tenRes, propRes] = await Promise.all([
       api.get<TenantRow[]>("/api/tenants"),
       api.get<Property[]>("/api/properties"),
@@ -115,6 +117,7 @@ export default function TenantsPage() {
           <h1 className="page-title">Tenants</h1>
           <p className="text-slate-500 text-sm mt-1">{tenants.length} tenant{tenants.length !== 1 ? "s" : ""}</p>
         </div>
+        <button onClick={() => setInviting(true)} className="btn-primary"><UserPlus className="w-4 h-4" />Invite Tenant</button>
       </div>
 
       {/* Filters */}
@@ -201,6 +204,8 @@ export default function TenantsPage() {
         )}
       </div>
 
+      <TenantInvites properties={properties} open={inviting} onClose={() => setInviting(false)} />
+
       <Modal isOpen={!!account} onClose={() => setAccount(null)} title="Tenant Account">
         {account && (
           <div className="space-y-4">
@@ -262,6 +267,7 @@ export default function TenantsPage() {
               <option value="notice_period">Notice Period</option>
               <option value="moved_out">Moved Out</option>
             </select>
+            {allocForm.status === "moved_out" && <p className="mt-1 text-xs text-slate-500">Their bed is freed. They can still sign in for 30 days after moving out, to see their rent receipts.</p>}
           </div>
           <div>
             <label className="label">Monthly Rent Amount (₹)</label>

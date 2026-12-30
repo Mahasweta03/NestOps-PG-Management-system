@@ -1,12 +1,13 @@
 // Run through tests/run-integration.mjs, which provides the app and database.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHmac } from "node:crypto";
-import { rmSync } from "node:fs";
+import { createHmac, randomUUID } from "node:crypto";
+import { readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { inviteToken, resetToken, standInEnv, startGoogle, startMail } from "./stand-ins.mjs";
+import bcrypt from "bcryptjs";
+import { inviteToken, resetToken, standInEnv, startMail } from "./stand-ins.mjs";
 
 const { TEST_BASE_URL, TEST_DATABASE, TEST_SQL_SERVER } = process.env;
 assert.match(TEST_DATABASE ?? "", /^nestops_test_\d+$/, "Run this with: npm run test:integration");
@@ -14,6 +15,8 @@ assert.match(TEST_DATABASE ?? "", /^nestops_test_\d+$/, "Run this with: npm run 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const tenantIds = [];
 let counter = 0;
+/** A file that starts like a real PNG. */
+const png = text => new File([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), text], "pan.png", { type: "image/png" });
 
 function sql(statement) {
   const result = spawnSync("sqlcmd", ["-S", TEST_SQL_SERVER, "-d", TEST_DATABASE, "-E", "-b", "-I", "-h", "-1", "-W", "-Q", `SET NOCOUNT ON; ${statement}`], { encoding: "utf8" });
@@ -37,19 +40,17 @@ async function ok(...args) {
   return res.data;
 }
 
-async function register(role) {
+/** Adds an account to the database: people join through emailed invites, which have their own tests. */
+async function register(role, { email, password = "test-password", name } = {}) {
   const n = ++counter;
-  const account = { email: `${role}${n}-${process.pid}@example.test`, password: "test-password" };
-  const data = await ok("POST", "/api/auth/register", null, { ...account, name: `${role} ${n}`, phone: "9000000000", role: "tenant" });
-  const user = { token: data.token, userId: data.user.id, tenantId: data.tenant.id };
-  if (role === "tenant") {
-    tenantIds.push(user.tenantId);
-    return user;
-  }
-  // Only tenants can sign up, so the other roles are set up in the database.
-  sql(`DELETE FROM tenants WHERE id = '${user.tenantId}'; UPDATE users SET role = '${role}' WHERE id = '${user.userId}';
-    INSERT INTO ${role === "owner" ? "owners" : "staff"} (user_id, name, phone) VALUES ('${user.userId}', '${role} ${n}', '9000000000')`);
-  return { userId: user.userId, token: (await ok("POST", "/api/auth/login", null, account)).token };
+  const [userId, tenantId] = [randomUUID(), randomUUID()];
+  email ??= `${role}${n}-${process.pid}@example.test`;
+  const profile = role === "tenant" ? ["tenants (id, ", `'${tenantId}', `] : [`${role === "owner" ? "owners" : "staff"} (`, ""];
+  sql(`INSERT INTO users (id, email, password_hash, role) VALUES ('${userId}', '${email}', '${bcrypt.hashSync(password, 4)}', '${role}');
+    INSERT INTO ${profile[0]}user_id, name, phone) VALUES (${profile[1]}'${userId}', '${name ?? `${role} ${n}`}', '9000000000')`);
+  if (role === "tenant") tenantIds.push(tenantId);
+  const { token } = await ok("POST", "/api/auth/login", null, { email, password });
+  return { token, userId, email, ...(role === "tenant" && { tenantId }) };
 }
 
 async function createProperty(owner) {
@@ -108,7 +109,7 @@ test("every create operation generates a unique ID and keeps its relationships",
   const tenant = await placedTenant("");
   const form = () => {
     const data = new FormData();
-    data.set("file", new File(["test"], "pan.png", { type: "image/png" }));
+    data.set("file", png("test"));
     data.set("docType", "pan");
     return data;
   };
@@ -158,7 +159,7 @@ test("owners and staff can both decide visitors, and the first approver is kept"
   const inactive = await register("staff");
   await addStaff(owner, inactive, property.id);
   sql(`UPDATE users SET is_active = 0 WHERE id = '${inactive.userId}'`);
-  assert.equal((await call("PUT", `/api/visitors/${pending.id}`, inactive.token, { status: "approved" })).status, 403);
+  assert.equal((await call("PUT", `/api/visitors/${pending.id}`, inactive.token, { status: "approved" })).status, 401);
   assert.equal(sql(`SELECT status FROM visitors WHERE id = '${pending.id}'`), "pending");
 });
 
@@ -274,7 +275,11 @@ test("owner settings are saved", async () => {
   const change = (currentPassword, newPassword) => call("PUT", "/api/auth/password", user.token, { currentPassword, newPassword });
   assert.equal((await change("wrong-password", "changed-password")).status, 400);
   assert.equal((await change("test-password", "short")).status, 400);
-  assert.equal((await change("test-password", "changed-password")).status, 200);
+  const elsewhere = (await ok("POST", "/api/auth/login", null, { email: me.email, password: "test-password" })).token;
+  const changed = await change("test-password", "changed-password");
+  assert.equal(changed.status, 200);
+  for (const old of [elsewhere, user.token]) assert.equal((await call("GET", "/api/auth/me", old)).status, 401, "earlier sessions end");
+  user.token = changed.data.token;
   const login = password => call("POST", "/api/auth/login", null, { email: me.email, password });
   assert.equal((await login("test-password")).status, 401);
   assert.equal((await login("changed-password")).status, 200);
@@ -293,7 +298,7 @@ test("only the tenant and their owner can open a KYC document", async () => {
   const tenant = await placedTenant("");
   const other = await placedTenant("");
   const data = new FormData();
-  data.set("file", new File(["file contents"], "pan.png", { type: "image/png" }));
+  data.set("file", png("file contents"));
   data.set("docType", "pan");
   const doc = await ok("POST", "/api/kyc", tenant.token, data);
   const open = token => fetch(`${TEST_BASE_URL}/api/kyc/${doc.id}/file`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
@@ -302,7 +307,7 @@ test("only the tenant and their owner can open a KYC document", async () => {
     const res = await open(token);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("content-type"), "image/png");
-    assert.equal(await res.text(), "file contents");
+    assert.ok((await res.text()).endsWith("file contents"));
   }
   for (const { token } of [other, otherOwner, staff]) assert.equal((await open(token)).status, 403);
   assert.equal((await open(null)).status, 401);
@@ -313,7 +318,7 @@ test("only the tenant and their owner can open a KYC document", async () => {
 test("KYC uploads cannot choose where they are stored", async () => {
   const tenant = await register("tenant");
   const data = new FormData();
-  data.set("file", new File(["x"], "x.png", { type: "image/png" }));
+  data.set("file", png("x"));
   data.set("docType", "../../x");
   assert.equal((await call("POST", "/api/kyc", tenant.token, data)).status, 400);
 });
@@ -414,56 +419,6 @@ test("rent is marked paid only when Razorpay has the money", async () => {
   }
 });
 
-test("Google sign-in creates, links and protects accounts", async () => {
-  const google = await startGoogle();
-  const signIn = (credential, role) => call("POST", "/api/auth/google", null, { credential, role });
-  const id = Date.now();
-  try {
-    assert.equal((await ok("GET", "/api/auth/google")).clientId, standInEnv.GOOGLE_CLIENT_ID);
-
-    // Login never creates an account; Register does, once
-    const fresh = google.credential({ sub: `new-${id}`, email: `new${id}@gmail.com`, name: "New Person" });
-    assert.equal((await signIn(fresh)).status, 404);
-    assert.equal(sql(`SELECT COUNT(*) FROM users WHERE email = 'new${id}@gmail.com'`), "0");
-    for (const role of ["admin", "owner", "staff"]) assert.equal((await signIn(fresh, role)).status, 403);
-    const created = (await signIn(fresh, "tenant")).data;
-    tenantIds.push(created.tenant.id);
-    assert.deepEqual([created.user.name, created.user.role], ["New Person", "tenant"]);
-    assert.equal((await signIn(fresh, "owner")).status, 409, "registering again is refused");
-    const back = (await signIn(fresh)).data;
-    assert.deepEqual([back.user.id, back.user.role], [created.user.id, "tenant"]);
-    assert.equal((await ok("GET", "/api/auth/me", back.token)).tenantId, created.tenant.id);
-
-    // Existing password account with the same Gmail address: linked, and the password still works
-    const email = `linked${id}@gmail.com`;
-    const existing = await ok("POST", "/api/auth/register", null, { name: "Has Password", email, password: "test-password", role: "tenant" });
-    assert.equal((await signIn(google.credential({ sub: `link-${id}`, email }), "tenant")).status, 409, "an email already in use cannot be registered again");
-    assert.equal((await signIn(google.credential({ sub: `link-${id}`, email }))).data.user.id, existing.user.id);
-    assert.equal((await call("POST", "/api/auth/login", null, { email, password: "test-password" })).status, 200);
-    assert.equal((await signIn(google.credential({ sub: `other-${id}`, email }))).status, 409, "a second Google account cannot take it over");
-
-    // An address Google does not host proves nothing about an existing account
-    const outside = `outside${id}@example.test`;
-    await ok("POST", "/api/auth/register", null, { name: "Outside", email: outside, password: "test-password", role: "tenant" });
-    assert.equal((await signIn(google.credential({ sub: `out-${id}`, email: outside }))).status, 409);
-
-    // Credentials that must not be accepted
-    const claims = { sub: `bad-${id}`, email: `bad${id}@gmail.com` };
-    for (const bad of [
-      google.credential(claims, { forged: true }),
-      google.credential(claims, { audience: "another-app" }),
-      google.credential(claims, { issuer: "https://evil.example" }),
-      google.credential(claims, { expiresIn: -10 }),
-      google.credential({ ...claims, email_verified: false }),
-      "nonsense",
-      undefined,
-    ]) assert.equal((await signIn(bad, "owner")).status, 401);
-    assert.equal(sql(`SELECT COUNT(*) FROM users WHERE email = 'bad${id}@gmail.com'`), "0");
-  } finally {
-    google.close();
-  }
-});
-
 test("a forgotten password is reset only through the emailed link", async () => {
   const mail = await startMail();
   const email = `forgot${Date.now()}@example.test`;
@@ -471,7 +426,7 @@ test("a forgotten password is reset only through the emailed link", async () => 
   const reset = (token, password) => call("POST", "/api/auth/reset-password", null, { token, password });
   const login = async password => (await call("POST", "/api/auth/login", null, { email, password })).status;
   try {
-    const { user } = await ok("POST", "/api/auth/register", null, { name: "Forgetful", email, password: "old-password", role: "tenant" });
+    const user = await register("tenant", { email, password: "old-password" });
     const unknown = await forgot("nobody@example.test");
     const known = await forgot(email);
     assert.deepEqual(known, unknown, "the reply does not reveal who has an account");
@@ -491,10 +446,11 @@ test("a forgotten password is reset only through the emailed link", async () => 
     const both = await Promise.all([reset(token, "new-password"), reset(token, "new-password")]);
     assert.deepEqual(both.map(r => r.status).sort(), [200, 400], "a link works once");
     assert.deepEqual([await login("old-password"), await login("new-password")], [401, 200]);
+    assert.equal((await call("GET", "/api/auth/me", user.token)).status, 401, "earlier sessions end");
 
     await forgot(email);
     const second = resetToken(await mail.waitFor(2));
-    sql(`UPDATE password_reset_tokens SET expires_at = DATEADD(MINUTE, -1, GETDATE()) WHERE user_id = '${user.id}'`);
+    sql(`UPDATE password_reset_tokens SET expires_at = DATEADD(MINUTE, -1, GETDATE()) WHERE user_id = '${user.userId}'`);
     assert.equal((await reset(second, "late-password")).status, 400, "an expired link is refused");
     assert.equal(await login("new-password"), 200);
   } finally {
@@ -615,7 +571,7 @@ test("notifications reach the right people and follow the owner's preferences", 
   const complain = () => ok("POST", "/api/complaints", tenant.token, { category: "plumbing", title: "Leak", description: "D" });
   const upload = () => {
     const data = new FormData();
-    data.set("file", new File(["x"], "pan.png", { type: "image/png" }));
+    data.set("file", png("x"));
     data.set("docType", "pan");
     return ok("POST", "/api/kyc", tenant.token, data);
   };
@@ -647,7 +603,7 @@ test("notifications reach the right people and follow the owner's preferences", 
   assert.deepEqual(await titles(guard), ["Visitor request"]);
 });
 
-test("only tenants can sign up, and staff join through an owner's invite", async () => {
+test("nobody can sign up on their own, and staff join through an owner's invite", async () => {
   const mail = await startMail();
   const id = Date.now();
   const address = `guard${id}@example.test`;
@@ -656,10 +612,10 @@ test("only tenants can sign up, and staff join through an owner's invite", async
   const details = { name: "New Guard", phone: "9333333333", password: "guard-password" };
   const pending = async as => (await ok("GET", "/api/staff/invites", as.token)).filter(i => i.email === address);
   const accounts = () => sql(`SELECT COUNT(*) FROM users WHERE email = '${address}'`);
-  const later = () => sql(`UPDATE staff_invites SET created_at = DATEADD(MINUTE, -2, created_at) WHERE email = '${address}'`);
+  const later = () => sql(`UPDATE invites SET created_at = DATEADD(MINUTE, -2, created_at) WHERE email = '${address}'`);
   try {
     assert.equal((await ok("GET", "/api/auth/register")).ownerSetup, false);
-    for (const role of ["owner", "staff", "admin", ["staff"]]) {
+    for (const role of ["owner", "tenant", "staff", "admin", ["staff"], undefined]) {
       assert.equal((await call("POST", "/api/auth/register", null, { name: "X", email: address, password: "test-password", role })).status, 403);
     }
     assert.equal(accounts(), "0");
@@ -681,7 +637,7 @@ test("only tenants can sign up, and staff join through an owner's invite", async
     assert.ok(message.body.includes(`${standInEnv.APP_URL}/accept-invite#`));
     assert.ok(!message.body.split("<p>").slice(1).join("").includes("<b>"), "names cannot add HTML to the email");
     const old = inviteToken(message);
-    assert.equal(sql(`SELECT COUNT(*) FROM staff_invites WHERE token_hash = '${old}'`), "0", "only a hash is stored");
+    assert.equal(sql(`SELECT COUNT(*) FROM invites WHERE token_hash = '${old}'`), "0", "only a hash is stored");
     later();
     assert.equal((await invite(owner)).status, 201);
     const cancelled = inviteToken(await mail.waitFor(2));
@@ -698,7 +654,7 @@ test("only tenants can sign up, and staff join through an owner's invite", async
     // Expired
     assert.equal((await invite(owner)).status, 201);
     const token = inviteToken(await mail.waitFor(3));
-    const expires = days => sql(`UPDATE staff_invites SET expires_at = DATEADD(DAY, ${days}, SYSUTCDATETIME()) WHERE email = '${address}'`);
+    const expires = days => sql(`UPDATE invites SET expires_at = DATEADD(DAY, ${days}, SYSUTCDATETIME()) WHERE email = '${address}'`);
     expires(-1);
     assert.equal((await accept(token, details)).status, 400);
     assert.equal((await pending(owner))[0].expired, true);
@@ -719,6 +675,158 @@ test("only tenants can sign up, and staff join through an owner's invite", async
   } finally {
     mail.close();
   }
+});
+
+test("tenants join through an owner's invite", async () => {
+  const mail = await startMail();
+  const n = Date.now();
+  let sent = 0;
+  const home = await createRoom(owner, property.id);
+  const address = i => `renter${i}-${n}@example.test`;
+  const invite = (i, body = {}, as = owner) => call("POST", "/api/tenants/invites", as.token, { name: "Neha", email: address(i), propertyId: property.id, ...body });
+  const accept = (token, body = { name: "Neha S", phone: "9444444444", password: "neha-password" }) => call("POST", "/api/auth/accept-invite", null, { token, ...body });
+  const pending = async (as, i) => (await ok("GET", "/api/tenants/invites", as.token)).filter(x => x.email === address(i));
+  const joined = async i => (await ok("GET", "/api/tenants", owner.token)).find(t => t.user.email === address(i));
+  const nextToken = async () => inviteToken(await mail.waitFor(++sent));
+  try {
+    // Who can invite, and with what
+    const tenant = await register("tenant");
+    for (const as of [tenant, staff]) {
+      assert.equal((await invite(1, {}, as)).status, 403);
+      assert.equal((await call("GET", "/api/tenants/invites", as.token)).status, 403);
+    }
+    assert.equal((await invite(1, {}, otherOwner)).status, 404, "not their property");
+    const theirs = await createProperty(otherOwner);
+    const theirRoom = await createRoom(otherOwner, theirs.id);
+    for (const [body, status] of [
+      [{ name: " " }, 400], [{ email: "x" }, 400], [{ rentAmount: "-1" }, 400], [{ moveInDate: "nonsense" }, 400],
+      [{ roomId: theirRoom.id }, 400], [{ roomId: home.id, bedId: theirRoom.beds[0] }, 400], [{ bedId: home.beds[0] }, 400],
+      [{ email: tenant.email }, 409],
+    ]) assert.equal((await invite(1, body)).status, status, JSON.stringify(body));
+    const taken = home.beds[2];
+    await placedTenant(taken, { roomId: home.id });
+    assert.equal((await invite(1, { roomId: home.id, bedId: taken })).status, 409);
+    assert.equal(mail.messages.length, 0);
+
+    // Everything the owner chose is there once the tenant joins
+    assert.equal((await invite(1, { roomId: home.id, bedId: home.beds[0], rentAmount: "8500", moveInDate: "2026-12-01" })).status, 201);
+    const first = await nextToken();
+    assert.equal(mail.messages[0].to, address(1));
+    const opened = (await accept(first, {})).data;
+    assert.deepEqual([opened.email, opened.role, opened.propertyName], [address(1), "tenant", "Test PG"]);
+    assert.equal((await accept(first, { name: "N", password: "too-short" })).status, 400);
+    assert.equal((await accept(first)).status, 201);
+    assert.equal((await accept(first)).status, 400, "a link works once");
+    const neha = await joined(1);
+    tenantIds.push(neha.id);
+    assert.deepEqual([neha.user.name, neha.status, neha.bedId, Number(neha.rentAmount), neha.moveInDate.slice(0, 10)], ["Neha S", "active", home.beds[0], 8500, "2026-12-01"]);
+    assert.equal(bedStatus(home.beds[0]), "occupied");
+    const login = await ok("POST", "/api/auth/login", null, { email: address(1), password: "neha-password" });
+    assert.equal((await ok("GET", "/api/auth/me", login.token)).tenantId, neha.id);
+    assert.ok((await ok("GET", "/api/notifications", owner.token)).items.some(x => x.title === "Tenant joined" && x.body.includes("Neha S")));
+
+    // Several people invited to the same bed join at the same moment: one gets it, the others join without it
+    const group = [2, 3, 6, 7, 8, 9];
+    for (const i of group) assert.equal((await invite(i, { roomId: home.id, bedId: home.beds[1] })).status, 201);
+    const tokens = [];
+    for (const _ of group) tokens.push(await nextToken());
+    assert.deepEqual((await Promise.all(tokens.map(token => accept(token)))).map(r => r.status), group.map(() => 201));
+    const together = (await ok("GET", "/api/tenants", owner.token)).filter(t => group.some(i => t.user.email === address(i)));
+    tenantIds.push(...together.map(t => t.id));
+    assert.equal(together.length, group.length);
+    assert.deepEqual(together.filter(t => t.bedId).map(t => [t.bedId, t.status]), [[home.beds[1], "active"]]);
+    assert.equal(together.filter(t => t.status === "pending").length, group.length - 1);
+
+    // Cancelled and expired links stop working, and only for the owner who sent them
+    assert.equal((await invite(4)).status, 201);
+    const cancelled = await nextToken();
+    const [{ id }] = await pending(owner, 4);
+    assert.equal((await pending(otherOwner, 4)).length, 0);
+    assert.equal((await call("DELETE", `/api/tenants/invites?id=${id}`, otherOwner.token)).status, 404);
+    assert.equal((await call("DELETE", `/api/staff/invites?id=${id}`, owner.token)).status, 404, "staff invites are separate");
+    await ok("DELETE", `/api/tenants/invites?id=${id}`, owner.token);
+    assert.equal((await accept(cancelled)).status, 400);
+    assert.equal((await invite(5)).status, 201);
+    const expired = await nextToken();
+    assert.equal((await invite(5)).status, 429, "one email a minute");
+    sql(`UPDATE invites SET expires_at = DATEADD(DAY, -1, SYSUTCDATETIME()) WHERE email = '${address(5)}'`);
+    assert.equal((await accept(expired)).status, 400);
+    assert.equal((await pending(owner, 5))[0].expired, true);
+  } finally {
+    mail.close();
+  }
+});
+
+test("a tenant who moved out can sign in for 30 more days", async () => {
+  const tenant = await placedTenant("");
+  const me = () => call("GET", "/api/auth/me", tenant.token);
+  const login = password => call("POST", "/api/auth/login", null, { email: tenant.email, password });
+  const movedOut = () => sql(`SELECT CASE WHEN move_out_date IS NULL THEN 'none' ELSE CONVERT(VARCHAR(10), DATEDIFF(DAY, move_out_date, GETDATE())) END FROM tenants WHERE id = '${tenant.tenantId}'`);
+  const age = days => sql(`UPDATE tenants SET move_out_date = DATEADD(DAY, -${days}, GETDATE()) WHERE id = '${tenant.tenantId}'`);
+  await allocate(owner, tenant.tenantId, { status: "moved_out" });
+  assert.equal(movedOut(), "0", "the date is recorded without being asked for");
+  assert.equal((await me()).status, 200);
+  age(29);
+  await allocate(owner, tenant.tenantId, { rentAmount: "9000" });
+  assert.equal(movedOut(), "29", "later changes keep the date");
+  assert.equal((await me()).status, 200);
+  age(31);
+  assert.equal((await me()).status, 401, "a session that was already open ends too");
+  const refused = await login("test-password");
+  assert.equal(refused.status, 403);
+  assert.match(refused.error, /30 days/);
+  assert.equal((await login("wrong-password")).status, 401, "only someone with the password learns why");
+  await allocate(owner, tenant.tenantId, { status: "active" });
+  assert.equal(movedOut(), "none");
+  assert.equal((await login("test-password")).status, 200);
+});
+
+test("password guessing is stopped", async () => {
+  const [target, other] = [await register("tenant"), await register("tenant")];
+  const login = (user, password) => call("POST", "/api/auth/login", null, { email: user.email, password });
+  const guesses = await Promise.all(Array.from({ length: 8 }, (_, i) => login(target, `guess-${i}`)));
+  assert.equal(guesses.filter(r => r.status === 401).length, 5, "even when sent all at once");
+  assert.equal(guesses.filter(r => r.status === 429).length, 3);
+  assert.equal((await login(target, "test-password")).status, 429);
+  assert.equal((await login({ email: target.email.toUpperCase() }, "test-password")).status, 429);
+  assert.equal((await login(other, "test-password")).status, 200, "other people are not affected");
+  assert.equal((await call("GET", "/api/auth/me", target.token)).status, 200, "nor is someone already signed in");
+  for (const body of [{ email: { a: 1 }, password: "x" }, { email: "a@b.test", password: ["x"] }]) {
+    assert.equal((await call("POST", "/api/auth/login", null, body)).status, 400);
+  }
+});
+
+test("uploads are checked by content, and replaced documents are deleted", async () => {
+  const tenant = await register("tenant");
+  const upload = (file, docType = "pan") => {
+    const data = new FormData();
+    data.set("file", file);
+    data.set("docType", docType);
+    return call("POST", "/api/kyc", tenant.token, data);
+  };
+  const stored = () => readdirSync(path.join("storage", "uploads", "kyc", tenant.tenantId));
+  assert.equal((await upload(new File(["<script>alert(1)</script>"], "pan.png", { type: "image/png" }))).status, 400);
+  assert.equal((await upload(png(Buffer.alloc(6 * 1024 * 1024)))).status, 413);
+  await assert.rejects(async () => stored(), { code: "ENOENT" }, "nothing was saved");
+  const first = await upload(png("one"));
+  assert.equal(first.status, 201);
+  const [before] = stored();
+  // The type comes from the content, not from the name
+  const second = await upload(new File(["%PDF-1.7 two"], "pan.png", { type: "image/png" }));
+  assert.deepEqual([second.status, second.data.id, second.data.mimeType], [201, first.data.id, "application/pdf"]);
+  assert.equal(stored().length, 1);
+  assert.notEqual(stored()[0], before);
+  const statuses = [];
+  for (let i = 0; i < 20; i++) statuses.push((await upload(png("x"))).status);
+  assert.equal(statuses.at(-1), 429, "uploads are limited");
+});
+
+test("pages carry the browser protection headers", async () => {
+  const { headers } = await fetch(`${TEST_BASE_URL}/login`);
+  assert.match(headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  assert.equal(headers.get("x-content-type-options"), "nosniff");
+  assert.equal(headers.get("x-frame-options"), "DENY");
+  assert.equal(headers.get("x-powered-by"), null);
 });
 
 test("every tenant gets a numeric Tenant ID, and owners can set the move-in date", async () => {

@@ -1,12 +1,7 @@
-// Local stand-ins for Google and a mail server, so tests never contact the real ones.
-import { generateKeyPairSync } from "node:crypto";
-import { createServer } from "node:http";
+// A local stand-in for the mail server, so tests never contact a real one.
 import net from "node:net";
-import jwt from "jsonwebtoken";
 
 export const standInEnv = {
-  GOOGLE_CLIENT_ID: "test-client-id",
-  GOOGLE_CERTS_URL: "http://127.0.0.1:3198/certs",
   SMTP_HOST: "127.0.0.1",
   SMTP_PORT: "3197",
   SMTP_USER: "nestops@example.test",
@@ -15,21 +10,6 @@ export const standInEnv = {
 };
 
 const listen = (server, port) => new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
-
-/** Issues sign-in credentials the app will accept as Google's. */
-export async function startGoogle() {
-  const real = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const other = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const server = createServer((_, res) => res.writeHead(200, { "Content-Type": "application/json" })
-    .end(JSON.stringify({ key1: real.publicKey.export({ type: "spki", format: "pem" }) })));
-  await listen(server, 3198);
-  return {
-    credential: (claims, { forged = false, ...options } = {}) => jwt.sign({ email_verified: true, ...claims }, (forged ? other : real).privateKey, {
-      algorithm: "RS256", keyid: "key1", audience: standInEnv.GOOGLE_CLIENT_ID, issuer: "https://accounts.google.com", expiresIn: "1h", ...options,
-    }),
-    close: () => { server.closeAllConnections(); server.close(); },
-  };
-}
 
 /** Collects the emails the app sends. */
 export async function startMail() {

@@ -6,8 +6,9 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { AuthCard } from "@/components/auth/AuthCard";
 import { useToast } from "@/components/ui/Toast";
+import { MIN_PASSWORD_LENGTH } from "@/lib/utils";
 
-interface Invite { name: string; email: string; propertyName: string }
+interface Invite { name: string; email: string; role: "staff" | "tenant"; propertyName: string }
 
 export default function AcceptInvitePage() {
   const router = useRouter();
@@ -38,12 +39,12 @@ export default function AcceptInvitePage() {
       .catch(() => ({ success: false, error: "Network error" }));
     if (!res.success) { setSaving(false); error(res.error || "Could not create the account"); return; }
     const signedIn = await login(invite.email, form.password);
-    router.replace(signedIn.success ? "/staff/dashboard" : "/login");
+    router.replace(signedIn.success ? `/${invite.role}/dashboard` : "/login");
   };
 
   if (!invite) {
     return (
-      <AuthCard title="Staff invite" subtitle={problem || "Checking your invite..."}>
+      <AuthCard title="Your invite" subtitle={problem || "Checking your invite..."}>
         {problem && <Link href="/login" className="text-sm text-brand-600 font-medium hover:text-brand-700">Go to sign in</Link>}
       </AuthCard>
     );
@@ -51,7 +52,8 @@ export default function AcceptInvitePage() {
 
   const field = (key: keyof typeof form) => ({ value: form[key], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value }) });
   return (
-    <AuthCard title="Create your staff account" subtitle={`You'll manage visitors for ${invite.propertyName}.`}>
+    <AuthCard title={invite.role === "staff" ? "Create your staff account" : "Create your account"}
+      subtitle={invite.role === "staff" ? `You'll manage visitors for ${invite.propertyName}.` : `Welcome to ${invite.propertyName}.`}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label className="label" htmlFor="email">Email address</label>
@@ -67,11 +69,11 @@ export default function AcceptInvitePage() {
         </div>
         <div>
           <label className="label" htmlFor="password">Password</label>
-          <input id="password" type="password" className="input" autoComplete="new-password" minLength={6} required {...field("password")} />
+          <input id="password" type="password" className="input" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} required {...field("password")} />
         </div>
         <div>
           <label className="label" htmlFor="confirm-password">Confirm Password</label>
-          <input id="confirm-password" type="password" className="input" autoComplete="new-password" minLength={6} required {...field("confirmPassword")} />
+          <input id="confirm-password" type="password" className="input" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} required {...field("confirmPassword")} />
         </div>
         <button type="submit" disabled={saving} className="btn-primary w-full justify-center py-2.5 text-base">
           {saving ? "Creating account..." : "Create Account"}

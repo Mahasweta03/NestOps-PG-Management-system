@@ -32,7 +32,7 @@ const NOTICES: Record<string, { title: string; body: string }> = {
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
 
     const { id } = await params;

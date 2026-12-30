@@ -6,7 +6,7 @@ import type { AuthUser, Tenant } from "@/db/schema";
 
 export async function GET(req: NextRequest) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
 
     const user = await query<AuthUser>(
@@ -21,7 +21,6 @@ export async function GET(req: NextRequest) {
     ).then(r => r[0] ?? null);
 
     if (!user) return apiError("User not found", 404);
-    if (!user.is_active) return apiError("Account is deactivated", 403);
 
     let tenantInfo: Tenant | null = null;
     if (user.role === "tenant") {
@@ -56,7 +55,7 @@ export async function GET(req: NextRequest) {
 /** Owners and staff edit their own name and phone here; tenants use /api/tenants/[id]. */
 export async function PUT(req: NextRequest) {
   try {
-    const authUser = getAuthUser(req);
+    const authUser = await getAuthUser(req);
     if (!authUser) return apiError("Unauthorized", 401);
     if (authUser.role === "tenant") return apiError("Forbidden", 403);
 
